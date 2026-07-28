@@ -1,9 +1,10 @@
 param(
     [ValidateSet("fast", "good", "all")]
     [string]$Components = "all",
-    [ValidateSet("agents", "codex", "both")]
+    [ValidateSet("agents", "codex", "claude", "both", "all", "custom")]
     [string]$Target = "both",
-    [string]$DefaultProfile = ""
+    [string]$DefaultProfile = "",
+    [string[]]$SkillDir = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,6 +16,9 @@ $arguments = @(
 )
 if ($DefaultProfile) {
     $arguments += @("--default-profile", $DefaultProfile)
+}
+foreach ($destination in $SkillDir) {
+    $arguments += @("--skill-dir", $destination)
 }
 & $python.Source @arguments
 exit $LASTEXITCODE

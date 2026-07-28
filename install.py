@@ -181,20 +181,32 @@ def download_fasttext(python: Path) -> None:
     run([str(python), "-c", code])
 
 
-def targets(value: str) -> list[Path]:
+def targets(value: str, custom: list[str] | None = None) -> list[Path]:
     destinations: list[Path] = []
-    if value in {"agents", "both"}:
+    if value in {"agents", "both", "all"}:
         destinations.append(Path.home() / ".agents" / "skills" / "generate-voice-audio")
-    if value in {"codex", "both"}:
+    if value in {"codex", "both", "all"}:
         codex_target = Path.home() / ".codex" / "skills" / "generate-voice-audio"
         if codex_target not in destinations:
             destinations.append(codex_target)
+    if value in {"claude", "all"}:
+        claude_target = Path.home() / ".claude" / "skills" / "generate-voice-audio"
+        if claude_target not in destinations:
+            destinations.append(claude_target)
+    for item in custom or []:
+        custom_target = Path(item).expanduser().resolve()
+        if custom_target not in destinations:
+            destinations.append(custom_target)
+    if not destinations:
+        raise InstallError(
+            "--target custom requires at least one --skill-dir destination"
+        )
     return destinations
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Install Generate Voice Audio for Codex/agent skill runtimes."
+        description="Install Generate Voice Audio for local AI coding agents."
     )
     parser.add_argument(
         "--components",
@@ -203,8 +215,17 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--target",
-        choices=("agents", "codex", "both"),
+        choices=("agents", "codex", "claude", "both", "all", "custom"),
         default="both",
+    )
+    parser.add_argument(
+        "--skill-dir",
+        action="append",
+        default=[],
+        help=(
+            "Additional exact skill destination. Repeat for more than one custom "
+            "agent directory."
+        ),
     )
     parser.add_argument(
         "--runtime-dir",
@@ -228,6 +249,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    destinations = targets(args.target, args.skill_dir)
     if args.skip_dependencies and not args.use_existing_python:
         raise InstallError("--skip-dependencies requires --use-existing-python")
     if args.use_existing_python:
@@ -248,7 +270,7 @@ def main() -> int:
         download_fasttext(python)
 
     installed: list[dict[str, str | None]] = []
-    for destination in targets(args.target):
+    for destination in destinations:
         backup = copy_skill(destination)
         installed.append(
             {
@@ -265,7 +287,7 @@ def main() -> int:
         "runtime_config": str(RUNTIME_CONFIG),
         "next": (
             f"{python} "
-            f"{targets(args.target)[0] / 'scripts' / 'generate_voice_audio.py'} "
+            f"{destinations[0] / 'scripts' / 'generate_voice_audio.py'} "
             "doctor --quality fast --no-require-whisper"
         ),
     }
