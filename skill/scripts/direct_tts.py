@@ -12,6 +12,8 @@ Both providers require an explicit consent record and a transcript-bound
 reference recording. Outputs are mono 16-bit PCM WAV files committed
 atomically. This runner intentionally exposes no personality or style prompt:
 Qwen Base and TADA inherit delivery from the authorized reference audio.
+Qwen VoiceDesign setup is handled separately by ``qwen_voice_setup.py`` and
+materializes a reviewed synthetic reference before this runner is used.
 """
 
 from __future__ import annotations
@@ -45,13 +47,24 @@ QWEN_DEFAULT_DYNAMIC_CAP = 512
 QWEN_ABSOLUTE_CAP = 1024
 QWEN_DEFAULT_FRAMES_PER_SECOND = 13.0
 QWEN_REFERENCE_RECOMMENDED_MIN_SECONDS = 10.0
-QWEN_REFERENCE_RECOMMENDED_MAX_SECONDS = 30.0
+QWEN_REFERENCE_RECOMMENDED_MAX_SECONDS = 20.0
 QWEN_REFERENCE_DEFAULT_MAX_SECONDS = 60.0
 MAX_MANIFEST_BEATS = 256
 MANIFEST_REPORT_NAME = "direct-tts-manifest-report.json"
 TADA_TIMING_HZ = 50
 TADA_ALIGNER_TOKENIZER_ID = "meta-llama/Llama-3.2-1B"
-LANGUAGE_NAMES = {"de": "German", "en": "English"}
+LANGUAGE_NAMES = {
+    "zh": "Chinese",
+    "en": "English",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "de": "German",
+    "fr": "French",
+    "ru": "Russian",
+    "pt": "Portuguese",
+    "es": "Spanish",
+    "it": "Italian",
+}
 
 
 class DirectTTSError(RuntimeError):
@@ -242,7 +255,12 @@ def _directory_provenance(root: Path) -> dict[str, Any]:
     }
 
 
-def _validate_model_config(model_path: Path, provider: str) -> dict[str, Any]:
+def _validate_model_config(
+    model_path: Path,
+    provider: str,
+    *,
+    qwen_model_type: str = "base",
+) -> dict[str, Any]:
     config_path = model_path / "config.json"
     if not config_path.is_file():
         raise DirectTTSError(
@@ -252,12 +270,17 @@ def _validate_model_config(model_path: Path, provider: str) -> dict[str, Any]:
     if provider == "qwen":
         if config.get("model_type") != "qwen3_tts":
             raise DirectTTSError("Qwen provider requires model_type=qwen3_tts")
-        if config.get("tts_model_type") != "base":
+        if qwen_model_type not in {"base", "voice_design"}:
             raise DirectTTSError(
-                "Qwen reference cloning requires the 1.7B Base model; CustomVoice and VoiceDesign are not accepted"
+                f"unsupported expected Qwen model type: {qwen_model_type}"
+            )
+        if config.get("tts_model_type") != qwen_model_type:
+            raise DirectTTSError(
+                f"Qwen operation requires tts_model_type={qwen_model_type}; "
+                f"found {config.get('tts_model_type')!r}"
             )
         if str(config.get("tts_model_size", "")).casefold() not in {"1b7", "1.7b", "1_7b"}:
-            raise DirectTTSError("Qwen provider is intentionally restricted to the 1.7B Base model")
+            raise DirectTTSError("Qwen provider is intentionally restricted to 1.7B models")
     else:
         architectures = config.get("architectures", [])
         if "TadaForCausalLM" not in architectures and "acoustic_dim" not in config:

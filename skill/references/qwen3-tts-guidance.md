@@ -3,7 +3,9 @@
 ## Contents
 
 - Evidence boundary
+- Model boundary
 - Reference voice
+- Voice descriptions
 - Target-text segmentation
 - Generation limits
 - Fidelity checks
@@ -22,16 +24,69 @@ voice cloning from a three-second reference. It documents
 generations. It does not claim that three seconds is always the
 highest-quality reference or publish one best target-take duration.
 
+## Model boundary
+
+The official 1.7B checkpoints have different jobs:
+
+- `Qwen/Qwen3-TTS-12Hz-1.7B-Base` performs voice cloning from reference
+  audio. It supports `create_voice_clone_prompt` and `generate_voice_clone`.
+  It does not accept a free-form voice description.
+- `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` creates a voice from text plus an
+  `instruct` description through `generate_voice_design`.
+- `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` uses supported preset speakers and is
+  not the profile path used by this skill.
+
+For a described voice, use VoiceDesign once to create one to three short
+reference candidates. Let the user listen and select one, then create a
+hash-bound Base clone profile from the selected WAV and its exact generated
+transcript. Do not invoke VoiceDesign independently for every narration
+segment; separately sampled voices can drift.
+
 ## Reference voice
 
 Prefer a clean, owned recording in the target language with an exact
-transcript. As a portable starting range, test 10–30 seconds.
+transcript. As a portable starting range, test 10–20 seconds. The official
+recording guide recommends clear, continuous, single-speaker speech with no
+music or background voices, a normal pace, short pauses, and at least 24 kHz
+mono audio.
 
 The runner allows up to 60 seconds by default as a conservative operational
-ceiling. The pinned `qwen-tts==0.1.1` path processes the full reference; it
-does not silently trim long input. Require
+ceiling, not as a required length or quality target. The pinned
+`qwen-tts==0.1.1` path processes the full reference; it does not silently trim
+long input. Require
 `--allow-long-reference-experiment` above the ceiling and treat the result as
 experimental until it passes transcription and listening review.
+
+## Voice descriptions
+
+No single description is guaranteed to produce the best voice. Keep the
+instruction concise, concrete, and internally consistent. Describe:
+
+- apparent age and gender presentation;
+- pitch and vocal range;
+- pace and rhythm;
+- timbre and resonance;
+- articulation and pronunciation;
+- emotional intensity;
+- intended use, such as technical explanation or audiobook narration.
+
+Do not name a real person or request an identifiable imitation. Treat
+recording cleanliness and “studio quality” as output-review criteria rather
+than relying on those vague phrases to define the voice.
+
+The bundled German default is:
+
+> A calm, composed middle-aged male German narrator with a warm, deep and
+> resonant baritone, medium-low pitch, a steady medium speaking pace, clear
+> and precise articulation, restrained natural emotion, and a confident,
+> trustworthy delivery, suited for technical explanations, audiobook
+> reading, and documentary narration.
+
+Use the natural-language description as `instruct`, the exact preview script
+as `text`, and the full Qwen language name such as `German` as `language`.
+Generate candidates with `non_streaming_mode=True`, record the seed and
+sampling values, and retain the design report. The selected reference must
+remain traceable to that report by SHA-256.
 
 ## Target-text segmentation
 
@@ -97,6 +152,14 @@ that scope.
   <https://github.com/QwenLM/Qwen3-TTS>
 - Official 1.7B Base model card:
   <https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base>
+- Official 1.7B VoiceDesign model card:
+  <https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign>
+- Official Python implementation:
+  <https://github.com/QwenLM/Qwen3-TTS/blob/main/qwen_tts/inference/qwen3_tts_model.py>
+- Official voice-design guide:
+  <https://www.alibabacloud.com/help/en/model-studio/voice-design-user-guide>
+- Official voice-cloning and recording guide:
+  <https://www.alibabacloud.com/help/en/model-studio/voice-cloning-user-guide>
 - Pinned model configuration:
   <https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base/blob/fd4b254389122332181a7c3db7f27e918eec64e3/config.json>
 - Qwen3-TTS technical report:

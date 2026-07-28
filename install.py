@@ -204,6 +204,15 @@ def targets(value: str, custom: list[str] | None = None) -> list[Path]:
     return destinations
 
 
+def resolve_default_profile(value: str | None) -> str | None:
+    if not value:
+        return None
+    path = Path(value).expanduser().resolve()
+    if not path.is_file():
+        raise InstallError(f"default Qwen profile does not exist: {path}")
+    return str(path)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Install Generate Voice Audio for local AI coding agents."
@@ -242,7 +251,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--default-profile",
-        help="Optional authorized Qwen profile used when --profile is omitted.",
+        help="Optional local Qwen profile used when --profile is omitted.",
     )
     return parser.parse_args()
 
@@ -250,6 +259,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     destinations = targets(args.target, args.skill_dir)
+    default_profile = resolve_default_profile(args.default_profile)
     if args.skip_dependencies and not args.use_existing_python:
         raise InstallError("--skip-dependencies requires --use-existing-python")
     if args.use_existing_python:
@@ -278,7 +288,7 @@ def main() -> int:
                 "backup": str(backup) if backup else None,
             }
         )
-    write_runtime_config(python, args.components, args.default_profile)
+    write_runtime_config(python, args.components, default_profile)
     result = {
         "status": "installed",
         "runtime": str(python),

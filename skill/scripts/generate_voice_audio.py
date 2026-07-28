@@ -5,7 +5,9 @@ This is the high-level entry point for the generate-voice-audio skill. It
 supports a high-quality Qwen voice-clone path and a fast preset-voice path
 routed by a compact CPU fastText detector. Both paths segment text without
 rewriting it, assemble on an integer sample clock, and optionally check the
-finished WAV with a local Whisper snapshot.
+finished WAV with a local Whisper snapshot. Setup commands can create the
+Qwen Base profile from either an authorized recording or a reviewed synthetic
+reference generated once with Qwen VoiceDesign.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ sys.dont_write_bytecode = True
 
 import direct_tts as core
 import fast_tts
+import qwen_voice_setup
 
 
 SCHEMA_VERSION = "2.0"
@@ -237,6 +240,14 @@ def load_profile(path: Path, *, distribution: str) -> dict[str, Any]:
         "reference_transcript": transcript_path,
         "reference_transcript_sha256": transcript_sha,
         "consent_record": consent_path,
+        "voice_origin": (
+            document.get("voice_origin")
+            if isinstance(document.get("voice_origin"), dict)
+            else {
+                "kind": "external_authorized_reference",
+                "identifiable_person_imitation_requested": False,
+            }
+        ),
         "defaults": defaults,
         "distribution": distribution,
     }
@@ -698,16 +709,40 @@ def _cmd_doctor_good(args: argparse.Namespace) -> int:
         whisper = str(_resolve_whisper_snapshot(args.whisper_model_path))
     except VoiceAudioError as exc:
         whisper_error = str(exc)
+    runtime_errors: list[str] = []
+    installed_qwen = core._package_version("qwen-tts")
+    if installed_qwen != core.QWEN_PACKAGE_VERSION:
+        runtime_errors.append(
+            f"qwen-tts=={core.QWEN_PACKAGE_VERSION} is required; "
+            f"found {installed_qwen!r}"
+        )
+    try:
+        import qwen_tts  # type: ignore  # noqa: F401
+    except Exception as exc:
+        runtime_errors.append(f"cannot import qwen_tts: {exc}")
+    torch_runtime = None
+    try:
+        import torch  # type: ignore
+
+        core._validate_device(torch, args.device)
+        torch_runtime = core._torch_runtime(torch, args.device)
+    except Exception as exc:
+        runtime_errors.append(f"CUDA/BF16 device validation failed: {exc}")
+    ready = not runtime_errors and bool(whisper or args.no_require_whisper)
     document = {
         "schema_version": SCHEMA_VERSION,
-        "status": "ready" if whisper or args.no_require_whisper else "incomplete",
+        "status": "ready" if ready else "incomplete",
         "runtime": core._preflight_document(),
+        "runtime_validation_errors": runtime_errors,
+        "requested_device": args.device,
+        "torch_runtime": torch_runtime,
         "profile": {
             "path": str(profile["path"]),
             "sha256": profile["sha256"],
             "profile_id": profile["document"].get("profile_id"),
             "language": profile["language"],
             "distribution": args.distribution,
+            "voice_origin": profile["voice_origin"],
         },
         "reference_audio": reference_info,
         "reference_sample_rate": reference_rate,
@@ -985,6 +1020,7 @@ def _cmd_generate_good(args: argparse.Namespace) -> int:
                 "sha256": profile["sha256"],
                 "profile_id": profile["document"].get("profile_id"),
                 "distribution": args.distribution,
+                "voice_origin": profile["voice_origin"],
             },
             "request": {
                 "language": generation_args.language,
@@ -1448,10 +1484,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
             "Generate one finished WAV from exact text using either high-quality "
-            "Qwen voice cloning or fast language-routed preset voices."
+            "Qwen voice cloning or fast language-routed preset voices, and "
+            "configure Qwen from an authorized or designed reference."
         )
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    design_voice = subparsers.add_parser(
+        "design-voice",
+        help=(
+            "Generate up to three Qwen VoiceDesign reference candidates for "
+            "listening review."
+        ),
+    )
+    qwen_voice_setup.add_design_parser(design_voice)
+
+    create_qwen_profile = subparsers.add_parser(
+        "create-qwen-profile",
+        help=(
+            "Create a hash-bound Qwen Base clone profile from an authorized or "
+            "designed reference."
+        ),
+    )
+    qwen_voice_setup.add_profile_parser(create_qwen_profile)
 
     doctor = subparsers.add_parser("doctor", help="Validate runtime, profile, model, consent, and Whisper.")
     doctor.add_argument("--quality", choices=("good", "fast"), default="good")
@@ -1460,6 +1515,11 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--whisper-model-path")
     doctor.add_argument("--no-require-whisper", action="store_true")
     doctor.add_argument("--allow-long-reference-experiment", action="store_true")
+    doctor.add_argument(
+        "--device",
+        default="cuda:0",
+        help="CUDA BF16 device used by Good Generation; default: cuda:0.",
+    )
     doctor.add_argument(
         "--fast-provider",
         choices=("auto", "kokoro", "supertonic"),

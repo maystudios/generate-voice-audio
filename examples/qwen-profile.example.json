@@ -17,6 +17,11 @@
   "consent_record": {
     "path": "consent.json"
   },
+  "voice_origin": {
+    "kind": "authorized_recording",
+    "authorization_statement": "REPLACE_WITH_THE_ACTUAL_AUTHORIZED_SCOPE",
+    "identifiable_person_imitation_requested": false
+  },
   "generation_defaults": {
     "seed": 421337,
     "temperature": 0.9,

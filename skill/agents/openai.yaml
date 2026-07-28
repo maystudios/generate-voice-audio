@@ -1,4 +1,4 @@
 interface:
   display_name: "Generate Voice Audio"
   short_description: "Create fast or high-quality local voice audio"
-  default_prompt: "Use $generate-voice-audio to turn this exact text into a finished WAV. Choose Fast Generation for speed or Good Generation for Qwen voice-clone quality."
+  default_prompt: "Use $generate-voice-audio to turn this exact text into a finished WAV. Choose Fast Generation for speed or Good Generation for Qwen quality. If Good Generation is not configured, first ask whether I have an authorized reference recording or want an original Qwen VoiceDesign candidate."

@@ -24,19 +24,56 @@ Complete the installation in my current development environment.
 4. Make sure Git, Python, and uv are available. If uv is missing, install it
    with the official instructions from https://docs.astral.sh/uv/. Prefer a
    user-local installation and do not change unrelated system configuration.
-5. Install both generation modes. Use install.ps1 on Windows or install.py on
-   other systems. Select only the skill target used by this environment. The
-   equivalent Python command is:
-   python install.py --components all --target <codex|claude|agents>
-6. Do not create, download, copy, or guess a reference voice. Good Generation
-   may be configured only when I provide an authorized local Qwen profile with
-   its reference recording, transcript, hashes, and consent record.
-7. Run the installed portable launcher, not a source-tree shortcut:
-   python "<installed-skill>/scripts/run.py" doctor --quality fast --no-require-whisper
-8. Generate one short Fast Generation smoke-test WAV in a temporary directory
-   with --no-verify. Confirm that the WAV and JSON report exist, then remove
-   only the temporary smoke-test files.
-9. Report the installed skill path, isolated runtime path, selected provider,
+5. Ask whether I want Fast Generation, Good Generation, or both. If my choice
+   includes Good Generation, also ask me to choose one setup option:
+   A. I already have a clean reference recording that I own or am explicitly
+      authorized to use.
+   B. I want Qwen to design a new, original synthetic voice from a description.
+   C. Skip Good Generation configuration for now.
+
+   For A, ask for the recording path, an exact transcript file, its language,
+   the permitted private/public/commercial scope, and an explicit confirmation
+   that I have the necessary voice and performance rights. Recommend 10 to 20
+   seconds of clear, single-speaker audio. Explain that 60 seconds is the
+   supported safety maximum, not a required or automatically better length.
+
+   For B, ask for the target language, intended distribution scope, and either
+   my own voice description or permission to use this default:
+   "A calm, composed middle-aged male German narrator with a warm, deep and
+   resonant baritone, medium-low pitch, a steady medium speaking pace, clear
+   and precise articulation, restrained natural emotion, and a confident,
+   trustworthy delivery, suited for technical explanations, audiobook
+   reading, and documentary narration."
+   Also require confirmation that the voice must not imitate an identifiable
+   person. Ask whether to use the bundled preview script or a custom script
+   containing representative names and technical terms. Generate up to three
+   short candidates with the official
+   Qwen3-TTS-12Hz-1.7B-VoiceDesign model, let me listen and choose one, then
+   turn only the selected candidate into a stable
+   Qwen3-TTS-12Hz-1.7B-Base clone profile. Never pass a free-form voice
+   description to the Base model and never choose a candidate for me.
+
+   Ask which CUDA device to use if the machine has more than one, and whether
+   the final profile should become the default. Good Generation requires CUDA
+   with BF16 support and has no CPU fallback. Before downloading either Qwen checkpoint, state the exact model ID,
+   official source, approximate download size, and local destination, then ask
+   for permission. Do not infer rights, consent, distribution scope, or a
+   voice description from silence.
+6. Install only the selected component or components. Use install.ps1 on
+   Windows or install.py on other systems. Select only the skill target used
+   by this environment. The equivalent Python command is:
+   python install.py --components <fast|good|all> --target <codex|claude|agents>
+7. Run the installed portable launcher, not a source-tree shortcut.
+8. If I selected Good option A or B, use the installed `create-qwen-profile` or
+   `design-voice` workflow, validate the resulting profile with
+   `doctor --quality good`, and keep all recordings, transcripts, profiles,
+   reports, and consent records outside the cloned repository and installed
+   skill directory.
+9. Run `doctor` and generate one short smoke-test WAV for each configured mode
+   in a temporary directory. `--no-verify` is acceptable only for this
+   installation check. Confirm that each WAV and JSON report exists, then
+   remove only the temporary smoke-test files.
+10. Report the installed skill path, isolated runtime path, selected provider,
    actual GPU or CPU device, fallback behavior, and the exact command I can use
    for my first real generation.
 
@@ -58,15 +95,18 @@ voice recordings, transcripts, consent records, or private voice profiles.
 | Mode | Use it when | Model path | Voice source |
 | --- | --- | --- | --- |
 | `fast` | You need low startup latency or do not need voice cloning | fastText routes the text to Kokoro or Supertonic 3 | Provider presets or a Supertonic Voice Builder profile |
-| `good` | Voice similarity and reading quality matter more than startup time | Qwen3-TTS 12Hz 1.7B Base | An authorized local reference profile |
+| `good` | Voice similarity and reading quality matter more than startup time | Qwen3-TTS 12Hz 1.7B Base | An authorized recording or a reviewed Qwen VoiceDesign candidate |
 
 Fast Generation detects the language once from the complete text. The
 compressed fastText classifier runs on CPU. Kokoro and Supertonic prefer the
 GPU and retry on CPU if GPU setup or inference fails.
 
-Good Generation uses Qwen and an explicitly configured local reference voice.
-The profile must bind the recording, exact transcript, and consent record by
-hash.
+Good Generation always synthesizes through Qwen Base and a stable local
+reference profile. That reference can come from an authorized recording or
+from a synthetic candidate created once with Qwen VoiceDesign. The profile
+binds the selected audio, exact transcript, provenance, and authorization
+record by hash. This mode requires a CUDA GPU with BF16 support and does not
+fall back to CPU.
 
 ## Manual installation
 
@@ -202,26 +242,116 @@ available, select Supertonic instead of forcing the wrong Kokoro language.
 
 ## Configure Good Generation
 
-Good Generation needs a machine-local JSON profile. Start with
-[`examples/qwen-profile.example.json`](examples/qwen-profile.example.json) and
-[`examples/consent.example.json`](examples/consent.example.json).
+Good Generation has two setup paths, but one stable synthesis path:
 
-The profile identifies:
+1. Use a clean recording you are authorized to use.
+2. Ask Qwen VoiceDesign to create an original synthetic candidate, review it,
+   and use the selected candidate as the reference.
 
-* `Qwen/Qwen3-TTS-12Hz-1.7B-Base`
-* the local model snapshot
-* the reference audio and its SHA-256 hash
-* the exact transcript and its SHA-256 hash
-* a consent record bound to the reference hash
-* the allowed distribution scope
+Both paths end in a hash-bound profile for
+`Qwen/Qwen3-TTS-12Hz-1.7B-Base`. Base is the voice-cloning checkpoint; it does
+not accept a free-form voice description. Descriptions belong to the separate
+`Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` checkpoint. See the official
+[Base model card](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) and
+[VoiceDesign model card](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign).
 
-Replace every placeholder. Keep the completed profile and all voice material
-outside the repository.
+Before starting, decide the language and whether the result may be used
+privately, publicly, or commercially. Keep recordings, transcripts, reports,
+profiles, and authorization records outside this repository.
+
+### Use an authorized recording
+
+Start with roughly 10 to 20 seconds of clean, uninterrupted, single-speaker
+audio. The setup accepts up to 60 seconds by default, but a longer recording
+is not automatically better. Supply a UTF-8 file containing the exact words
+spoken in the recording. The
+[Qwen recording guide](https://www.alibabacloud.com/help/en/model-studio/voice-cloning-user-guide)
+contains the source recording requirements.
+
+```powershell
+python "$HOME\.codex\skills\generate-voice-audio\scripts\run.py" `
+  create-qwen-profile `
+  --source-kind authorized_recording `
+  --reference-audio "C:\voices\reference.wav" `
+  --reference-text-file "C:\voices\reference.txt" `
+  --base-model-path "C:\models\Qwen3-TTS-12Hz-1.7B-Base" `
+  --profile-output "C:\voices\profile.json" `
+  --consent-output "C:\voices\authorization.json" `
+  --profile-id "my-authorized-voice" `
+  --label "My authorized voice" `
+  --language de `
+  --authorization "I own this performance and authorize private local TTS use." `
+  --confirm-rights `
+  --set-default
+```
+
+Add `--allow-public` or `--allow-commercial` only when the actual
+authorization covers that scope.
+
+### Design an original voice
+
+Voice descriptions work best when they are concise and specific about
+apparent age, gender presentation, pitch, pace, timbre, articulation,
+emotional range, and use case. Do not name or request imitation of a real
+person. The bundled German default is:
+
+> A calm, composed middle-aged male German narrator with a warm, deep and
+> resonant baritone, medium-low pitch, a steady medium speaking pace, clear
+> and precise articulation, restrained natural emotion, and a confident,
+> trustworthy delivery, suited for technical explanations, audiobook
+> reading, and documentary narration.
+
+The same prompt is available as
+[`examples/german-narrator-description.txt`](examples/german-narrator-description.txt).
+
+Generate one to three candidates:
+
+```powershell
+python "$HOME\.codex\skills\generate-voice-audio\scripts\run.py" `
+  design-voice `
+  --use-default-description `
+  --language de `
+  --voice-design-model-path "C:\models\Qwen3-TTS-12Hz-1.7B-VoiceDesign" `
+  --output "C:\voices\german-narrator.wav" `
+  --candidates 3 `
+  --confirm-no-identifiable-imitation
+```
+
+Use `--voice-description` or `--voice-description-file` instead of
+`--use-default-description` for a custom voice. Listen to every candidate and
+choose one yourself. The command also writes one exact `.reference.txt` file
+and a `.design.json` provenance report.
+
+Turn the selected candidate into a stable Base profile:
+
+```powershell
+python "$HOME\.codex\skills\generate-voice-audio\scripts\run.py" `
+  create-qwen-profile `
+  --source-kind qwen_voice_design `
+  --reference-audio "C:\voices\german-narrator-02.wav" `
+  --reference-text-file "C:\voices\german-narrator.reference.txt" `
+  --design-report "C:\voices\german-narrator.design.json" `
+  --base-model-path "C:\models\Qwen3-TTS-12Hz-1.7B-Base" `
+  --profile-output "C:\voices\profile.json" `
+  --consent-output "C:\voices\authorization.json" `
+  --profile-id "german-narrator" `
+  --label "German narrator" `
+  --language de `
+  --confirm-no-identifiable-imitation `
+  --set-default
+```
+
+The design checkpoint is used only for setup. Normal narration continues
+through Base with the reviewed, hash-bound reference, avoiding a freshly
+redesigned voice for every segment.
+
+### Validate and use the profile
 
 ```powershell
 python "$HOME\.codex\skills\generate-voice-audio\scripts\run.py" `
   doctor `
   --quality good `
+  --device cuda:0 `
   --profile "C:\voices\profile.json"
 
 python "$HOME\.codex\skills\generate-voice-audio\scripts\run.py" `
@@ -231,6 +361,11 @@ python "$HOME\.codex\skills\generate-voice-audio\scripts\run.py" `
   --text-file "C:\work\narration.txt" `
   --output "C:\work\narration.wav"
 ```
+
+For manual profile construction, see
+[`examples/qwen-profile.example.json`](examples/qwen-profile.example.json) and
+[`examples/consent.example.json`](examples/consent.example.json). Replace
+every placeholder and do not bypass the hash or authorization checks.
 
 Set `GENERATE_VOICE_AUDIO_PROFILE` to use the same profile by default. On
 Windows, the installer can record that local path:

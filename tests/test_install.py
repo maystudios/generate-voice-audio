@@ -48,5 +48,22 @@ class InstallTargetTests(unittest.TestCase):
             )
 
 
+class DefaultProfileTests(unittest.TestCase):
+    def test_existing_default_profile_is_resolved(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "profile.json"
+            profile.write_text("{}\n", encoding="utf-8")
+            self.assertEqual(
+                installer.resolve_default_profile(str(profile)),
+                str(profile.resolve()),
+            )
+
+    def test_missing_default_profile_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "missing.json"
+            with self.assertRaises(installer.InstallError):
+                installer.resolve_default_profile(str(profile))
+
+
 if __name__ == "__main__":
     unittest.main()

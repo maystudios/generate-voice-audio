@@ -11,10 +11,15 @@
 
 ## Quality modes
 
-`good` uses `Qwen/Qwen3-TTS-12Hz-1.7B-Base` with a local reference voice.
-Qwen officially supports Chinese, English, Japanese, Korean, German, French,
-Russian, Portuguese, Spanish, and Italian. Keep voice material outside the
-skill and require a hash-bound consent record.
+`good` always synthesizes with `Qwen/Qwen3-TTS-12Hz-1.7B-Base` and a stable
+local reference profile. The reference may be an authorized recording or a
+reviewed synthetic candidate created during setup with
+`Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign`. Base does not accept a free-form voice
+description. For a described voice, generate candidates with VoiceDesign,
+have the user choose one, and create a Base clone profile from only that
+candidate. Qwen officially supports Chinese, English, Japanese, Korean,
+German, French, Russian, Portuguese, Spanish, and Italian. Keep voice material
+outside the skill and require a hash-bound authorization record.
 
 `fast` uses preset or prebuilt voice profiles. It does not accept arbitrary
 reference audio:
@@ -59,6 +64,10 @@ wrong Kokoro language code.
 
 ## Hardware policy
 
+Good Generation uses Qwen in BF16 on an explicit `cuda:<index>` device. The
+production path does not fall back to CPU. Its doctor command must validate
+the pinned `qwen-tts` package, Qwen import, CUDA device, and BF16 support.
+
 `--hardware auto` and `--hardware cuda` both prefer GPU and retry on CPU after
 initialization or inference failure. `--hardware cpu` never initializes CUDA.
 
@@ -75,6 +84,14 @@ Always record the actual device/provider in the generation report.
 
 ## Voices and rights
 
+Qwen Base reference audio needs an exact transcript for the default
+transcript-bound cloning path. Recommend 10–20 seconds of clean,
+single-speaker speech and treat 60 seconds as the default maximum. A
+VoiceDesign description should specify voice traits without naming an
+identifiable person. The selected synthetic candidate, description, preview
+script, model provenance, and hashes remain linked in the design report and
+profile.
+
 Kokoro voice selection must match its language prefix. `auto` selects a known
 language-matched preset. Kokoro does not clone an arbitrary reference file.
 
@@ -89,6 +106,8 @@ voice rights. Inspect the selected voice's terms before distribution.
 
 - Qwen3-TTS:
   <https://github.com/QwenLM/Qwen3-TTS>
+- Qwen VoiceDesign:
+  <https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign>
 - Kokoro:
   <https://github.com/hexgrad/kokoro>
 - Kokoro model:
