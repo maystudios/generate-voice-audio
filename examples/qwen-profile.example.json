@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0",
+  "profile_id": "my-authorized-voice",
+  "label": "My authorized local voice",
+  "provider": "qwen",
+  "model_id": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+  "model_path": "C:/absolute/path/to/Qwen3-TTS-12Hz-1.7B-Base/snapshot",
+  "language": "en",
+  "reference_audio": {
+    "path": "reference.wav",
+    "sha256": "REPLACE_WITH_REFERENCE_WAV_SHA256"
+  },
+  "reference_transcript": {
+    "path": "reference.txt",
+    "sha256": "REPLACE_WITH_REFERENCE_TRANSCRIPT_SHA256"
+  },
+  "consent_record": {
+    "path": "consent.json"
+  },
+  "generation_defaults": {
+    "seed": 421337,
+    "temperature": 0.9,
+    "top_k": 50,
+    "top_p": 1.0,
+    "repetition_penalty": 1.05,
+    "x_vector_only": false,
+    "allow_long_reference_experiment": false
+  },
+  "distribution": {
+    "private_use": true,
+    "public_distribution": false,
+    "commercial_use": false,
+    "rights_note": "Replace with the actual authorized scope."
+  }
+}
