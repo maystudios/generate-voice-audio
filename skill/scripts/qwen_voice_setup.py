@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import direct_tts as core
+import model_manager
 
 
 VOICE_DESIGN_MODEL_ID = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
@@ -284,7 +285,18 @@ def cmd_design_voice(args: argparse.Namespace) -> int:
             label="voice-design output",
         )
 
-    model_path = Path(args.voice_design_model_path).expanduser().resolve()
+    configured_model = args.voice_design_model_path
+    if not configured_model:
+        managed = model_manager.managed_model_path("qwen-voice-design")
+        configured_model = str(managed) if managed is not None else None
+    if not configured_model:
+        raise core.DirectTTSError(
+            "Qwen VoiceDesign is not installed. Run `python <skill-root>/scripts/"
+            "run.py models plan --features voice-design`, review the source, "
+            "revision, target, and size, then use `models ensure --features "
+            "voice-design --confirm-download`."
+        )
+    model_path = Path(configured_model).expanduser().resolve()
     if not model_path.is_dir():
         raise core.DirectTTSError(
             f"VoiceDesign model path is not a directory: {model_path}"
@@ -571,7 +583,18 @@ def cmd_create_qwen_profile(args: argparse.Namespace) -> int:
             "transcript remains available to the installed profile"
         )
 
-    base_model_path = Path(args.base_model_path).expanduser().resolve()
+    configured_base = args.base_model_path
+    if not configured_base:
+        managed = model_manager.managed_model_path("qwen-base")
+        configured_base = str(managed) if managed is not None else None
+    if not configured_base:
+        raise core.DirectTTSError(
+            "Qwen Base is not installed. Run `python <skill-root>/scripts/run.py "
+            "models plan --features reference-cloning`, review the source, "
+            "revision, target, and size, then use `models ensure --features "
+            "reference-cloning --confirm-download`."
+        )
+    base_model_path = Path(configured_base).expanduser().resolve()
     if not base_model_path.is_dir():
         raise core.DirectTTSError(
             f"Base model path is not a directory: {base_model_path}"
@@ -766,7 +789,10 @@ def add_design_parser(parser: argparse.ArgumentParser) -> None:
     preview_group.add_argument("--preview-text")
     preview_group.add_argument("--preview-text-file")
     parser.add_argument("--language", choices=sorted(core.LANGUAGE_NAMES), default="de")
-    parser.add_argument("--voice-design-model-path", required=True)
+    parser.add_argument(
+        "--voice-design-model-path",
+        help="Optional explicit snapshot; defaults to the managed VoiceDesign model.",
+    )
     parser.add_argument("--output", required=True)
     parser.add_argument("--report")
     parser.add_argument("--candidates", type=int, default=3)
@@ -796,7 +822,10 @@ def add_profile_parser(parser: argparse.ArgumentParser) -> None:
         required=True,
         help="UTF-8 file with the exact reference transcript.",
     )
-    parser.add_argument("--base-model-path", required=True)
+    parser.add_argument(
+        "--base-model-path",
+        help="Optional explicit snapshot; defaults to the managed Qwen Base model.",
+    )
     parser.add_argument("--profile-output", required=True)
     parser.add_argument("--consent-output", required=True)
     parser.add_argument("--profile-id", required=True)

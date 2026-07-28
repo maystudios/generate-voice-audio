@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import io
 import sys
+import tempfile
 import types
 import unittest
 from contextlib import redirect_stderr
@@ -90,6 +91,101 @@ class ParserTests(unittest.TestCase):
             ["doctor", "--quality", "good", "--device", "cuda:2"]
         )
         self.assertEqual(args.device, "cuda:2")
+
+    def test_fast_provider_download_requires_a_second_explicit_confirmation(self) -> None:
+        args = argparse.Namespace(
+            kokoro_model_path=None,
+            supertonic_model_path=None,
+            confirm_model_download=False,
+        )
+        with (
+            patch.object(voice_audio, "_managed_model_path", return_value=None),
+            patch.object(
+                voice_audio.model_manager,
+                "plan_document",
+                return_value={"models": [{"key": "supertonic-3"}]},
+            ),
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            with self.assertRaises(voice_audio.VoiceAudioError):
+                voice_audio._ensure_routed_fast_provider(
+                    args,
+                    language="de",
+                    provider="supertonic",
+                )
+        self.assertIn("model_download_confirmation_required", stderr.getvalue())
+        self.assertIn("--confirm-model-download", stderr.getvalue())
+
+    def test_confirmed_fast_provider_download_uses_central_manager(self) -> None:
+        args = argparse.Namespace(
+            kokoro_model_path=None,
+            supertonic_model_path=None,
+            confirm_model_download=True,
+        )
+        resolved = [None, "C:/models/supertonic"]
+        with (
+            patch.object(
+                voice_audio,
+                "_managed_model_path",
+                side_effect=resolved,
+            ),
+            patch.object(
+                voice_audio.model_manager,
+                "plan_document",
+                return_value={"models": [{"key": "supertonic-3"}]},
+            ),
+            patch.object(
+                voice_audio.model_manager,
+                "apply_features",
+            ) as apply_features,
+        ):
+            _kokoro, supertonic = voice_audio._ensure_routed_fast_provider(
+                args,
+                language="de",
+                provider="supertonic",
+            )
+        self.assertEqual(supertonic, "C:/models/supertonic")
+        apply_features.assert_called_once()
+
+    def test_rejected_fast_provider_download_does_not_create_output_directory(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "not-created" / "voice.wav"
+            args = voice_audio.build_parser().parse_args(
+                [
+                    "generate",
+                    "--quality",
+                    "fast",
+                    "--language",
+                    "de",
+                    "--text",
+                    "Hallo Welt.",
+                    "--output",
+                    str(output),
+                ]
+            )
+            with (
+                patch.object(
+                    voice_audio.fast_tts,
+                    "ensure_fasttext_model",
+                    return_value=Path("lid.176.ftz"),
+                ),
+                patch.object(
+                    voice_audio,
+                    "_ensure_routed_fast_provider",
+                    side_effect=voice_audio.VoiceAudioError(
+                        "download confirmation required"
+                    ),
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    voice_audio.VoiceAudioError,
+                    "confirmation required",
+                ):
+                    voice_audio._cmd_generate_fast(args)
+
+            self.assertFalse(output.parent.exists())
 
 
 class SegmentationTests(unittest.TestCase):

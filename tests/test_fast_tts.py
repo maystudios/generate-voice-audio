@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import tempfile
+import types
 import unittest
 import wave
 from pathlib import Path
@@ -14,6 +16,7 @@ SCRIPTS = ROOT / "skill" / "scripts"
 spec = importlib.util.spec_from_file_location("fast_tts", SCRIPTS / "fast_tts.py")
 fast_tts = importlib.util.module_from_spec(spec)
 assert spec and spec.loader
+sys.modules[spec.name] = fast_tts
 spec.loader.exec_module(fast_tts)
 
 
@@ -44,7 +47,11 @@ class FastRoutingTests(unittest.TestCase):
             fast_tts.choose_fast_provider("en", "unknown")
 
     def test_kokoro_cuda_failure_retries_on_cpu(self) -> None:
-        provider = fast_tts.KokoroProvider(hardware="auto", voice="auto")
+        provider = fast_tts.KokoroProvider(
+            hardware="auto",
+            voice="auto",
+            model_path="managed-kokoro",
+        )
         provider.active_device = "cuda"
         provider._pipelines[("en", "cuda")] = object()
         expected = fast_tts.FastAudio(b"\0\0", 24000, 1 / 24000, "hash")
@@ -62,6 +69,7 @@ class FastRoutingTests(unittest.TestCase):
             hardware="auto",
             voice="M1",
             voice_style_path=None,
+            model_path="managed-supertonic",
             steps=8,
             speed=1.05,
         )
@@ -85,6 +93,120 @@ class FastRoutingTests(unittest.TestCase):
             observed = provider.generate("Hello.", "en")
         self.assertIs(observed, expected)
         self.assertEqual(provider.active_device, "cpu")
+
+    def test_kokoro_refuses_implicit_download_without_managed_snapshot(self) -> None:
+        provider = fast_tts.KokoroProvider(
+            hardware="cpu",
+            voice="auto",
+            model_path=None,
+        )
+        with self.assertRaisesRegex(
+            fast_tts.FastTTSError,
+            "no managed local snapshot",
+        ):
+            provider._pipeline("en", "cpu")
+
+    def test_supertonic_refuses_implicit_download_without_managed_snapshot(self) -> None:
+        provider = fast_tts.SupertonicProvider(
+            hardware="cpu",
+            voice="M1",
+            voice_style_path=None,
+            model_path=None,
+            steps=8,
+            speed=1.05,
+        )
+        with self.assertRaisesRegex(
+            fast_tts.FastTTSError,
+            "no managed local snapshot",
+        ):
+            provider._load_for_device("cpu")
+
+    def test_kokoro_uses_only_local_model_and_voice_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "voices").mkdir()
+            (root / "config.json").write_text("{}", encoding="utf-8")
+            (root / "kokoro-v1_0.pth").write_bytes(b"weights")
+            (root / "voices" / "af_heart.pt").write_bytes(b"voice")
+            captured: dict[str, object] = {}
+
+            class FakeModel:
+                def __init__(self, **kwargs: object) -> None:
+                    captured["model"] = kwargs
+
+                def to(self, device: str) -> "FakeModel":
+                    captured["device"] = device
+                    return self
+
+                def eval(self) -> "FakeModel":
+                    return self
+
+            class FakePipeline:
+                def __init__(self, **kwargs: object) -> None:
+                    captured["pipeline"] = kwargs
+                    self.model = kwargs["model"]
+
+            module = types.ModuleType("kokoro")
+            module.KModel = FakeModel
+            module.KPipeline = FakePipeline
+            provider = fast_tts.KokoroProvider(
+                hardware="cpu",
+                voice="auto",
+                model_path=str(root),
+            )
+            with patch.dict(sys.modules, {"kokoro": module}):
+                provider._pipeline("en", "cpu")
+
+        model = captured["model"]
+        self.assertEqual(model["config"], str(root / "config.json"))
+        self.assertEqual(model["model"], str(root / "kokoro-v1_0.pth"))
+
+    def test_supertonic_disables_upstream_auto_download(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "config.json").write_text("{}", encoding="utf-8")
+            captured: dict[str, object] = {}
+
+            class FakeTTS:
+                def __init__(self, **kwargs: object) -> None:
+                    captured.update(kwargs)
+                    self.model = types.SimpleNamespace(
+                        dp_ort=object(),
+                        text_enc_ort=object(),
+                        vector_est_ort=object(),
+                        vocoder_ort=object(),
+                    )
+
+                def get_voice_style(self, voice: str) -> object:
+                    return voice
+
+            supertonic = types.ModuleType("supertonic")
+            supertonic.TTS = FakeTTS
+            loader = types.ModuleType("supertonic.loader")
+            loader.DEFAULT_ONNX_PROVIDERS = []
+            onnxruntime = types.ModuleType("onnxruntime")
+            onnxruntime.get_available_providers = lambda: ["CPUExecutionProvider"]
+            provider = fast_tts.SupertonicProvider(
+                hardware="cpu",
+                voice="M1",
+                voice_style_path=None,
+                model_path=str(root),
+                steps=8,
+                speed=1.05,
+            )
+            with patch.dict(
+                sys.modules,
+                {
+                    "onnxruntime": onnxruntime,
+                    "supertonic": supertonic,
+                    "supertonic.loader": loader,
+                },
+            ):
+                provider._load_for_device("cpu")
+
+        self.assertEqual(captured["model"], "supertonic-3")
+        self.assertEqual(captured["model_dir"], str(root.resolve()))
+        self.assertFalse(captured["auto_download"])
 
 
 class AudioTests(unittest.TestCase):

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Fast local TTS providers and CPU language routing.
 
-The module intentionally keeps all model weights outside the skill. Kokoro and
-Supertonic use their upstream caches, while the compact fastText language
-identifier lives in the skill runtime cache.
+The module intentionally keeps all model weights outside the skill. The
+compact fastText language identifier and both provider snapshots live in the
+managed skill runtime cache. Provider code never initiates its own network
+download.
 """
 
 from __future__ import annotations
@@ -119,7 +120,9 @@ def ensure_fasttext_model(path: Path, *, allow_download: bool) -> Path:
     if not allow_download:
         raise FastTTSError(
             f"fastText language model is missing: {destination}. "
-            "Run the repository installer or pass --download-missing."
+            "Inspect the download first with `python skill/scripts/run.py models plan "
+            "--features fast --fast-provider auto`, then run the matching "
+            "`models ensure` command with `--confirm-download`."
         )
     destination.parent.mkdir(parents=True, exist_ok=True)
     handle = tempfile.NamedTemporaryFile(
@@ -158,7 +161,9 @@ class LanguageDetector:
             import fasttext  # type: ignore
         except ImportError as exc:
             raise FastTTSError(
-                "fastText is not installed; run the repository installer"
+                "fastText packages are not installed. Review `models plan "
+                "--features fast --fast-provider auto`, then confirm the "
+                "matching `models ensure`."
             ) from exc
         if not self.model_path.is_file():
             raise FastTTSError(f"fastText language model is missing: {self.model_path}")
@@ -254,9 +259,18 @@ def _write_pcm16_wav(path: Path, pcm: bytes, sample_rate: int) -> None:
 class KokoroProvider:
     provider_id = "kokoro"
 
-    def __init__(self, *, hardware: str, voice: str) -> None:
+    def __init__(
+        self,
+        *,
+        hardware: str,
+        voice: str,
+        model_path: str | None,
+    ) -> None:
         self.hardware = hardware
         self.voice = voice
+        self.model_path = (
+            Path(model_path).expanduser().resolve() if model_path else None
+        )
         self.active_device = "cpu"
         self._pipelines: dict[tuple[str, str], Any] = {}
 
@@ -274,18 +288,43 @@ class KokoroProvider:
         key = (language, device)
         if key in self._pipelines:
             return self._pipelines[key]
+        if self.model_path is None:
+            raise FastTTSError(
+                "Kokoro is selected but no managed local snapshot is configured. "
+                "Run `python <skill-root>/scripts/run.py models plan --features "
+                "fast --fast-provider kokoro`, review the plan, then run the "
+                "matching `models ensure` command with `--confirm-download`."
+            )
+        config_path = self.model_path / "config.json"
+        weights_path = self.model_path / "kokoro-v1_0.pth"
+        for required in (config_path, weights_path):
+            if not required.is_file():
+                raise FastTTSError(
+                    f"managed Kokoro snapshot is incomplete; missing {required}"
+                )
         try:
-            from kokoro import KPipeline  # type: ignore
+            from kokoro import KModel, KPipeline  # type: ignore
         except ImportError as exc:
-            raise FastTTSError("Kokoro is not installed; run the repository installer") from exc
-        shared_model = (
-            next(iter(self._pipelines.values())).model if self._pipelines else None
-        )
+            raise FastTTSError(
+                "Kokoro packages are not installed. Review `models plan --features "
+                "fast --fast-provider kokoro`, then confirm the matching `models ensure`."
+            ) from exc
+        shared_model = next(iter(self._pipelines.values())).model if self._pipelines else None
+        if shared_model is None:
+            shared_model = (
+                KModel(
+                    repo_id="hexgrad/Kokoro-82M",
+                    config=str(config_path),
+                    model=str(weights_path),
+                )
+                .to(device)
+                .eval()
+            )
         pipeline = KPipeline(
             lang_code=KOKORO_LANGUAGE_CODES[language],
             repo_id="hexgrad/Kokoro-82M",
             device=device,
-            model=shared_model if shared_model is not None else True,
+            model=shared_model,
         )
         self._pipelines[key] = pipeline
         return pipeline
@@ -298,9 +337,17 @@ class KokoroProvider:
         language_prefix = KOKORO_LANGUAGE_CODES[language]
         if voice == "auto" or not voice.startswith(language_prefix):
             voice = KOKORO_DEFAULT_VOICES[language]
+        if self.model_path is None:
+            raise FastTTSError("managed Kokoro snapshot is not configured")
+        voice_path = self.model_path / "voices" / f"{voice}.pt"
+        if not voice_path.is_file():
+            raise FastTTSError(
+                f"Kokoro voice {voice!r} is not installed at {voice_path}. "
+                "Use the model manager to add that voice before generation."
+            )
         chunks: list[bytes] = []
         for result in self._pipeline(language, self.active_device)(
-            text, voice=voice, speed=1
+            text, voice=str(voice_path), speed=1
         ):
             chunks.append(_canonical_audio(result.audio, 24000).pcm16)
         if not chunks:
@@ -356,12 +403,16 @@ class SupertonicProvider:
         hardware: str,
         voice: str,
         voice_style_path: str | None,
+        model_path: str | None,
         steps: int,
         speed: float,
     ) -> None:
         self.hardware = hardware
         self.voice = voice
         self.voice_style_path = voice_style_path
+        self.model_path = (
+            Path(model_path).expanduser().resolve() if model_path else None
+        )
         self.steps = steps
         self.speed = speed
         self.active_device = "cpu"
@@ -378,6 +429,18 @@ class SupertonicProvider:
         )
 
     def _load_for_device(self, device: str) -> None:
+        if self.model_path is None:
+            raise FastTTSError(
+                "Supertonic is selected but no managed local snapshot is "
+                "configured. Run `python <skill-root>/scripts/run.py models plan "
+                "--features fast --fast-provider supertonic`, review the plan, "
+                "then run the matching `models ensure` command with "
+                "`--confirm-download`."
+            )
+        if not (self.model_path / "config.json").is_file():
+            raise FastTTSError(
+                f"managed Supertonic snapshot is incomplete: {self.model_path}"
+            )
         if device == "cuda":
             try:
                 import torch  # type: ignore  # noqa: F401
@@ -387,7 +450,8 @@ class SupertonicProvider:
             import onnxruntime as ort  # type: ignore
         except ImportError as exc:
             raise FastTTSError(
-                "ONNX Runtime is not installed; run the repository installer"
+                "ONNX Runtime is not installed. Review `models plan --features fast "
+                "--fast-provider supertonic`, then confirm the matching `models ensure`."
             ) from exc
         if device == "cuda" and hasattr(ort, "preload_dlls"):
             try:
@@ -402,14 +466,20 @@ class SupertonicProvider:
             from supertonic import TTS  # type: ignore
         except ImportError as exc:
             raise FastTTSError(
-                "Supertonic is not installed; run the repository installer"
+                "Supertonic packages are not installed. Review `models plan --features "
+                "fast --fast-provider supertonic`, then confirm the matching "
+                "`models ensure`."
             ) from exc
         loader.DEFAULT_ONNX_PROVIDERS = (
             ["CUDAExecutionProvider", "CPUExecutionProvider"]
             if device == "cuda"
             else ["CPUExecutionProvider"]
         )
-        tts = TTS(model="supertonic-3", auto_download=True)
+        tts = TTS(
+            model="supertonic-3",
+            model_dir=str(self.model_path),
+            auto_download=False,
+        )
         if device == "cuda":
             providers = [
                 (
@@ -484,6 +554,8 @@ class FastProviderSession:
         kokoro_voice: str,
         supertonic_voice: str,
         supertonic_voice_style: str | None,
+        kokoro_model_path: str | None,
+        supertonic_model_path: str | None,
         supertonic_steps: int,
         supertonic_speed: float,
     ) -> None:
@@ -494,12 +566,14 @@ class FastProviderSession:
             self.provider: Any = KokoroProvider(
                 hardware=hardware,
                 voice=kokoro_voice,
+                model_path=kokoro_model_path,
             )
         else:
             self.provider = SupertonicProvider(
                 hardware=hardware,
                 voice=supertonic_voice,
                 voice_style_path=supertonic_voice_style,
+                model_path=supertonic_model_path,
                 steps=supertonic_steps,
                 speed=supertonic_speed,
             )
@@ -533,6 +607,8 @@ def doctor_document(
     allow_download: bool,
     requested_provider: str,
     hardware: str,
+    kokoro_model_path: str | None = None,
+    supertonic_model_path: str | None = None,
 ) -> dict[str, Any]:
     path = ensure_fasttext_model(model_path, allow_download=allow_download)
     packages: dict[str, str | None] = {}
@@ -567,13 +643,36 @@ def doctor_document(
         cuda_available = False
         cuda_device = None
     required = ["fasttext-wheel"]
-    if requested_provider in {"auto", "kokoro"}:
+    if requested_provider == "kokoro":
         required.extend(["kokoro", "torch"])
-    if requested_provider in {"auto", "supertonic"}:
+    if requested_provider == "supertonic":
         required.append("supertonic")
     missing = [name for name in required if packages.get(name) is None]
+    configured_models = {
+        "kokoro": (
+            str(Path(kokoro_model_path).expanduser().resolve())
+            if kokoro_model_path
+            else None
+        ),
+        "supertonic": (
+            str(Path(supertonic_model_path).expanduser().resolve())
+            if supertonic_model_path
+            else None
+        ),
+    }
+    missing_models: list[str] = []
+    if requested_provider == "kokoro" and not (
+        configured_models["kokoro"]
+        and Path(configured_models["kokoro"]).is_dir()
+    ):
+        missing_models.append("kokoro")
+    if requested_provider == "supertonic" and not (
+        configured_models["supertonic"]
+        and Path(configured_models["supertonic"]).is_dir()
+    ):
+        missing_models.append("supertonic-3")
     return {
-        "status": "ready" if not missing else "incomplete",
+        "status": "ready" if not missing and not missing_models else "incomplete",
         "mode": "fast",
         "language_detection": {
             "provider": "fastText lid.176.ftz",
@@ -584,6 +683,11 @@ def doctor_document(
         },
         "routing": {
             "requested_provider": requested_provider,
+            "provider_download_policy": (
+                "deferred until language routing"
+                if requested_provider == "auto"
+                else "managed local snapshot only"
+            ),
             "kokoro_languages": sorted(KOKORO_LANGUAGE_CODES),
             "supertonic_languages": sorted(SUPERTONIC_LANGUAGES),
         },
@@ -596,4 +700,6 @@ def doctor_document(
         },
         "packages": packages,
         "missing_packages": missing,
+        "managed_models": configured_models,
+        "missing_models": missing_models,
     }

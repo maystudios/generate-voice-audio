@@ -20,6 +20,54 @@ python "<skill-root>\scripts\run.py" --help
 
 Inspect `--help` before first use in an environment.
 
+## Check installed capabilities
+
+The runtime has three independent feature flags:
+
+- `fast`: fastText language detection and a Kokoro or Supertonic preset voice.
+- `reference-cloning`: Qwen Base for an authorized reference recording.
+- `voice-design`: Qwen VoiceDesign for original synthetic candidates.
+
+Run the read-only status command before assuming a model is available:
+
+```powershell
+python "<skill-root>\scripts\run.py" models status
+```
+
+To add or change a capability, show a read-only plan first:
+
+```powershell
+python "<skill-root>\scripts\run.py" models plan `
+  --features fast,reference-cloning `
+  --fast-provider auto
+```
+
+The plan names every source, pinned revision, target, approximate size, and
+missing package group. Show it to the user and obtain permission before a
+mutating command. Then use one of these:
+
+```powershell
+# Download missing assets without changing the active feature selection.
+python "<skill-root>\scripts\run.py" models ensure `
+  --features reference-cloning `
+  --confirm-download
+
+# Download missing assets and replace the active feature selection.
+python "<skill-root>\scripts\run.py" models select `
+  --features fast,reference-cloning `
+  --fast-provider auto `
+  --confirm-download
+```
+
+`models select` replaces the active list. Pass every feature that should
+remain active. It never deletes old model snapshots, packages, profiles, or
+recordings.
+
+VoiceDesign and Base are separate checkpoints. `voice-design` must not imply
+`reference-cloning`, and `reference-cloning` must not imply `voice-design`.
+If the user wants to design a candidate and then use it for normal Good
+Generation, plan and select both capabilities.
+
 ## Select generation quality
 
 - Use `--quality good` for maximum voice similarity and reading quality.
@@ -33,10 +81,18 @@ Inspect `--help` before first use in an environment.
   `--fast-provider auto` selects Kokoro for a supported language and
   Supertonic 3 otherwise. Both prefer GPU with `--hardware auto` and retry on
   CPU if GPU initialization or inference fails.
+- A Fast install with provider `auto` contains only fastText at first. The
+  first generation detects the language and prints the exact routed-provider
+  plan if its model is missing. Do not add `--confirm-model-download` until
+  the user approves that plan. Rerun the same generation command with the flag
+  after approval.
 - Override Fast routing with `--fast-provider kokoro|supertonic` only when the
   requested model supports the detected or explicit language. Unsupported
   Kokoro input routes to Supertonic instead of being pronounced with the wrong
   language frontend.
+- Do not allow Kokoro, Supertonic, or Qwen libraries to download models
+  implicitly. Use only explicit paths or snapshots recorded by the model
+  manager.
 
 Read `references/providers.md` before changing routing, voices, supported
 languages, hardware policy, or dependency pins. Read
@@ -54,12 +110,23 @@ Before configuring Qwen, ask whether the user:
 3. wants to leave Good Generation unconfigured.
 
 Do not infer a choice, rights, distribution scope, or voice description.
-Before downloading either Qwen checkpoint, name the official model ID, source,
-approximate size, and destination, then obtain permission.
+Before downloading a Qwen checkpoint, run the matching read-only plan, show
+the model ID, source, pinned revision, approximate size, and destination, then
+obtain permission:
+
+```powershell
+python "<skill-root>\scripts\run.py" models plan --features reference-cloning
+python "<skill-root>\scripts\run.py" models plan --features voice-design
+```
+
+These are independent plans. Do not download Base merely because the user
+wants to audition designed voices. If the user later chooses a candidate and
+wants a stable Good Generation profile, show a new `reference-cloning` plan
+and ask before adding Base.
 
 For an existing recording:
 
-- Recommend 10–20 seconds of clean, continuous, single-speaker speech. Treat
+- Recommend 10 to 20 seconds of clean, continuous, single-speaker speech. Treat
   60 seconds as the default maximum, not a target.
 - Require an exact UTF-8 transcript file, the recording language, intended
   private/public/commercial scope, a concrete authorization statement, and an
@@ -90,8 +157,9 @@ should become the runtime default.
 
 Keep the model boundary explicit: Base clones a reference and does not accept
 a free-form voice description. VoiceDesign creates the candidate only during
-setup. Normal narration uses the selected candidate through Base so the voice
-does not drift between segments.
+setup. Normal narration can use the selected candidate through Base only after
+`reference-cloning` is installed and a profile has been created. This keeps
+the voice stable between segments.
 
 ## Workflow
 
@@ -127,6 +195,11 @@ python "<skill-root>\scripts\run.py" generate `
   --output "C:\absolute\narration.wav"
 ```
 
+If automatic routing reports a missing provider, show its emitted plan to the
+user. After approval, rerun that same command with
+`--confirm-model-download`. This installs only the provider selected for the
+detected language.
+
 Fast explicit Supertonic:
 
 ```powershell
@@ -156,7 +229,6 @@ python "<skill-root>\scripts\run.py" create-qwen-profile `
   --source-kind authorized_recording `
   --reference-audio "C:\absolute\reference.wav" `
   --reference-text-file "C:\absolute\reference.txt" `
-  --base-model-path "C:\absolute\Qwen3-TTS-12Hz-1.7B-Base" `
   --profile-output "C:\absolute\profile.json" `
   --consent-output "C:\absolute\authorization.json" `
   --profile-id "authorized-voice" `
@@ -171,7 +243,6 @@ Design candidates for a new German voice:
 python "<skill-root>\scripts\run.py" design-voice `
   --use-default-description `
   --language de `
-  --voice-design-model-path "C:\absolute\Qwen3-TTS-12Hz-1.7B-VoiceDesign" `
   --output "C:\absolute\german-narrator.wav" `
   --candidates 3 `
   --confirm-no-identifiable-imitation
@@ -185,7 +256,6 @@ python "<skill-root>\scripts\run.py" create-qwen-profile `
   --reference-audio "C:\absolute\german-narrator-02.wav" `
   --reference-text-file "C:\absolute\german-narrator.reference.txt" `
   --design-report "C:\absolute\german-narrator.design.json" `
-  --base-model-path "C:\absolute\Qwen3-TTS-12Hz-1.7B-Base" `
   --profile-output "C:\absolute\profile.json" `
   --consent-output "C:\absolute\authorization.json" `
   --profile-id "german-narrator" `

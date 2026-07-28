@@ -34,6 +34,7 @@ sys.dont_write_bytecode = True
 
 import direct_tts as core
 import fast_tts
+import model_manager
 import qwen_voice_setup
 
 
@@ -78,6 +79,94 @@ BOUNDARY_PENALTY = {
     "hard": 3.00,
     "end": 0.0,
 }
+
+
+def _managed_model_path(
+    asset_key: str,
+    explicit_path: str | None,
+) -> str | None:
+    """Resolve a provider snapshot without allowing an implicit network call."""
+
+    if explicit_path:
+        path = Path(explicit_path).expanduser().resolve()
+        if not path.is_dir():
+            raise VoiceAudioError(
+                f"configured {asset_key} snapshot does not exist: {path}"
+            )
+        return str(path)
+    path = model_manager.managed_model_path(asset_key)
+    return str(path) if path is not None else None
+
+
+def _emit_model_event(event: dict[str, Any]) -> None:
+    print(
+        json.dumps(event, ensure_ascii=False, sort_keys=True),
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def _ensure_routed_fast_provider(
+    args: argparse.Namespace,
+    *,
+    language: str,
+    provider: str,
+) -> tuple[str | None, str | None]:
+    kokoro = (
+        _managed_model_path("kokoro", args.kokoro_model_path)
+        if provider == "kokoro"
+        else None
+    )
+    supertonic = (
+        _managed_model_path("supertonic-3", args.supertonic_model_path)
+        if provider == "supertonic"
+        else None
+    )
+    if kokoro or supertonic:
+        return kokoro, supertonic
+
+    plan = model_manager.plan_document(
+        ("fast",),
+        fast_provider=provider,
+    )
+    if not args.confirm_model_download:
+        print(
+            json.dumps(
+                {
+                    "status": "model_download_confirmation_required",
+                    "detected_language": language,
+                    "routed_provider": provider,
+                    "plan": plan,
+                    "next": (
+                        "Show this plan to the user. If approved, repeat the "
+                        "same generation command with --confirm-model-download."
+                    ),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            file=sys.stderr,
+        )
+        raise VoiceAudioError(
+            f"{provider} is required for detected language {language!r} but is "
+            "not installed"
+        )
+
+    model_manager.apply_features(
+        ("fast",),
+        fast_provider=provider,
+        select=False,
+        confirm_download=True,
+        emit=_emit_model_event,
+    )
+    return (
+        _managed_model_path("kokoro", args.kokoro_model_path)
+        if provider == "kokoro"
+        else None,
+        _managed_model_path("supertonic-3", args.supertonic_model_path)
+        if provider == "supertonic"
+        else None,
+    )
 ABBREVIATIONS = {
     "abb.",
     "abs.",
@@ -762,11 +851,23 @@ def _cmd_doctor_good(args: argparse.Namespace) -> int:
 
 
 def _cmd_doctor_fast(args: argparse.Namespace) -> int:
+    kokoro_model_path = (
+        _managed_model_path("kokoro", args.kokoro_model_path)
+        if args.fast_provider == "kokoro"
+        else None
+    )
+    supertonic_model_path = (
+        _managed_model_path("supertonic-3", args.supertonic_model_path)
+        if args.fast_provider == "supertonic"
+        else None
+    )
     document = fast_tts.doctor_document(
         model_path=Path(args.fasttext_model),
-        allow_download=args.download_missing,
+        allow_download=False,
         requested_provider=args.fast_provider,
         hardware=args.hardware,
+        kokoro_model_path=kokoro_model_path,
+        supertonic_model_path=supertonic_model_path,
     )
     whisper = None
     whisper_error = None
@@ -1156,14 +1257,11 @@ def _cmd_generate_fast(args: argparse.Namespace) -> int:
         if args.verification_report
         else output.with_name(f"{output.stem}.verification.json")
     )
-    output.parent.mkdir(parents=True, exist_ok=True)
-    report.parent.mkdir(parents=True, exist_ok=True)
     _check_output(output, suffix=".wav", force=args.force, label="audio output")
     _check_output(report, suffix=".json", force=args.force, label="generation report")
     if output == report:
         raise VoiceAudioError("audio output and generation report must differ")
     if args.verify:
-        verification_output.parent.mkdir(parents=True, exist_ok=True)
         _check_output(
             verification_output,
             suffix=".json",
@@ -1190,7 +1288,7 @@ def _cmd_generate_fast(args: argparse.Namespace) -> int:
 
     fasttext_path = fast_tts.ensure_fasttext_model(
         Path(args.fasttext_model),
-        allow_download=args.download_missing,
+        allow_download=False,
     )
     detected_confidence = 1.0
     detector = None
@@ -1207,8 +1305,20 @@ def _cmd_generate_fast(args: argparse.Namespace) -> int:
         requested_provider = "supertonic"
     else:
         requested_provider = args.fast_provider
+    resolved_provider = fast_tts.choose_fast_provider(language, requested_provider)
+    kokoro_model_path, supertonic_model_path = _ensure_routed_fast_provider(
+        args,
+        language=language,
+        provider=resolved_provider,
+    )
 
     whisper_path = _resolve_whisper_snapshot(args.whisper_model_path) if args.verify else None
+    # Do not create user output directories until every model/provider
+    # preflight and any explicit first-use download confirmation has passed.
+    output.parent.mkdir(parents=True, exist_ok=True)
+    report.parent.mkdir(parents=True, exist_ok=True)
+    if args.verify:
+        verification_output.parent.mkdir(parents=True, exist_ok=True)
     temporary_root = Path(tempfile.mkdtemp(prefix="generate-voice-audio-fast-"))
     staged_output = _new_staging_file(output.parent, ".wav")
     staged_report = _new_staging_file(report.parent, ".json")
@@ -1221,6 +1331,8 @@ def _cmd_generate_fast(args: argparse.Namespace) -> int:
         kokoro_voice=args.kokoro_voice,
         supertonic_voice=args.supertonic_voice,
         supertonic_voice_style=args.supertonic_voice_style,
+        kokoro_model_path=kokoro_model_path,
+        supertonic_model_path=supertonic_model_path,
         supertonic_steps=args.supertonic_steps,
         supertonic_speed=args.supertonic_speed,
     )
@@ -1312,8 +1424,10 @@ def _cmd_generate_fast(args: argparse.Namespace) -> int:
         fast_runtime = fast_tts.doctor_document(
             model_path=fasttext_path,
             allow_download=False,
-            requested_provider=requested_provider,
+            requested_provider=resolved_provider,
             hardware=args.hardware,
+            kokoro_model_path=kokoro_model_path,
+            supertonic_model_path=supertonic_model_path,
         )
         report_document = {
             "schema_version": SCHEMA_VERSION,
@@ -1347,6 +1461,11 @@ def _cmd_generate_fast(args: argparse.Namespace) -> int:
             },
             "provider_session": {
                 "provider": session.provider_id,
+                "managed_model_path": (
+                    kokoro_model_path
+                    if session.provider_id == "kokoro"
+                    else supertonic_model_path
+                ),
                 "model_instances_loaded": 1,
                 "completed_takes": len(segment_results),
                 "language_detection": fast_runtime["language_detection"],
@@ -1382,7 +1501,9 @@ def _cmd_generate_fast(args: argparse.Namespace) -> int:
                 "python": {"executable": sys.executable, "version": sys.version},
                 "weights_bundled_with_skill": False,
                 "network_policy": (
-                    "missing provider assets may be downloaded by their official libraries"
+                    "providers load managed local snapshots only; any missing "
+                    "asset requires a disclosed ModelManager plan and explicit "
+                    "confirmation"
                 ),
             },
             "elapsed_seconds_before_commit": time.perf_counter() - started,
@@ -1530,7 +1651,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--fasttext-model",
         default=str(fast_tts.DEFAULT_FASTTEXT_MODEL),
     )
-    doctor.add_argument("--download-missing", action="store_true")
+    doctor.add_argument("--kokoro-model-path")
+    doctor.add_argument("--supertonic-model-path")
+    doctor.add_argument(
+        "--download-missing",
+        action="store_true",
+        help=(
+            "Deprecated. Use `run.py models plan` followed by `models ensure "
+            "--confirm-download` so downloads are disclosed before they start."
+        ),
+    )
     doctor.set_defaults(func=cmd_doctor)
 
     plan = subparsers.add_parser("plan", help="Preview deterministic text segmentation without loading a model.")
@@ -1575,7 +1705,29 @@ def build_parser() -> argparse.ArgumentParser:
         "--fasttext-model",
         default=str(fast_tts.DEFAULT_FASTTEXT_MODEL),
     )
-    generate.add_argument("--download-missing", action="store_true")
+    generate.add_argument(
+        "--download-missing",
+        action="store_true",
+        help=(
+            "Deprecated. Provider downloads are managed by the `models` command."
+        ),
+    )
+    generate.add_argument(
+        "--confirm-model-download",
+        action="store_true",
+        help=(
+            "After reviewing the emitted Fast provider plan, allow the routed "
+            "Kokoro or Supertonic packages and snapshot to be installed."
+        ),
+    )
+    generate.add_argument(
+        "--kokoro-model-path",
+        help="Optional explicit managed Kokoro snapshot; defaults to runtime.json.",
+    )
+    generate.add_argument(
+        "--supertonic-model-path",
+        help="Optional explicit managed Supertonic snapshot; defaults to runtime.json.",
+    )
     generate.add_argument("--kokoro-voice", default="auto")
     generate.add_argument("--supertonic-voice", default="M1")
     generate.add_argument("--supertonic-voice-style")
@@ -1608,6 +1760,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _validate_cli(args: argparse.Namespace) -> None:
+    if getattr(args, "download_missing", False):
+        raise VoiceAudioError(
+            "--download-missing no longer performs an undisclosed provider "
+            "download. Run `python <skill-root>/scripts/run.py models plan ...`, "
+            "show the plan to the user, then use `models ensure ... "
+            "--confirm-download`."
+        )
     if args.command != "generate":
         return
     if args.inter_segment_ms < 0 or args.inter_segment_ms > 2000:

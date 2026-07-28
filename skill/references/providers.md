@@ -3,6 +3,7 @@
 ## Contents
 
 - Quality modes
+- Managed capabilities and downloads
 - Language detection
 - Fast provider routing
 - Hardware policy
@@ -13,13 +14,16 @@
 
 `good` always synthesizes with `Qwen/Qwen3-TTS-12Hz-1.7B-Base` and a stable
 local reference profile. The reference may be an authorized recording or a
-reviewed synthetic candidate created during setup with
-`Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign`. Base does not accept a free-form voice
-description. For a described voice, generate candidates with VoiceDesign,
-have the user choose one, and create a Base clone profile from only that
-candidate. Qwen officially supports Chinese, English, Japanese, Korean,
-German, French, Russian, Portuguese, Spanish, and Italian. Keep voice material
-outside the skill and require a hash-bound authorization record.
+reviewed synthetic candidate. Base does not accept a free-form voice
+description.
+
+`Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` is a separate setup checkpoint. It can
+create candidates without Base. If the user chooses a candidate for normal
+Good Generation, install the separate `reference-cloning` capability and
+create a Base profile from that candidate. Qwen officially supports Chinese,
+English, Japanese, Korean, German, French, Russian, Portuguese, Spanish, and
+Italian. Keep voice material outside the skill and require a hash-bound
+authorization record.
 
 `fast` uses preset or prebuilt voice profiles. It does not accept arbitrary
 reference audio:
@@ -28,6 +32,44 @@ reference audio:
 - Supertonic 3 is a 99M-parameter ONNX model supporting 31 languages. Its
   sample code is MIT; model weights are OpenRAIL-M. The open local repository
   uses presets or a Voice Builder JSON, not arbitrary zero-shot cloning.
+
+## Managed capabilities and downloads
+
+The runtime manages three independent features:
+
+- `fast`: fastText plus a provider selected by language or by the user.
+- `reference-cloning`: Qwen Base only.
+- `voice-design`: Qwen VoiceDesign only.
+
+Use `models plan` before every new feature or provider download. It is
+read-only. `models ensure --confirm-download` acquires missing packages and
+assets without changing the active feature selection. `models select
+--confirm-download` acquires missing assets and replaces the active selection
+with the supplied list. Always pass every feature that should remain active.
+
+The manager pins these assets:
+
+| Key | Model or source | Revision | Approximate size |
+| --- | --- | --- | --- |
+| `fasttext-lid` | `https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.ftz` | SHA-256 `8f3472cfe8738a7b6099e8e999c3cbfae0dcd15696aac7d7738a8039db603e83` | 938,013 bytes |
+| `kokoro` | `hexgrad/Kokoro-82M` | `f3ff3571791e39611d31c381e3a41a3af07b4987` | 347 MiB |
+| `supertonic-3` | `Supertone/supertonic-3` | `724fb5abbf5502583fb520898d45929e62f02c0b` | 385 MiB |
+| `qwen-base` | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | `fd4b254389122332181a7c3db7f27e918eec64e3` | 4.23 GiB |
+| `qwen-voice-design` | `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | `5ecdb67327fd37bb2e042aab12ff7391903235d3` | 4.21 GiB |
+
+Package downloads add to the snapshot estimates. Downloads go to a staging
+path, required files are checked, and the final target is promoted only after
+validation. A conflicting target is never overwritten. Deselecting a feature
+does not delete its model, packages, profile, or recordings.
+
+With Fast provider `auto`, initial setup installs only the fastText classifier
+and its small runtime package group. The first target text determines Kokoro
+or Supertonic. If the routed provider is missing, generation prints the exact
+provider plan and stops. After the user approves it, rerun that same command
+with `--confirm-model-download`.
+
+Provider code must use the managed local snapshot. Do not rely on library
+defaults that contact Hugging Face. Supertonic must keep `auto_download=False`.
 
 ## Language detection
 
@@ -85,7 +127,7 @@ Always record the actual device/provider in the generation report.
 ## Voices and rights
 
 Qwen Base reference audio needs an exact transcript for the default
-transcript-bound cloning path. Recommend 10–20 seconds of clean,
+transcript-bound cloning path. Recommend 10 to 20 seconds of clean,
 single-speaker speech and treat 60 seconds as the default maximum. A
 VoiceDesign description should specify voice traits without naming an
 identifiable person. The selected synthetic candidate, description, preview
